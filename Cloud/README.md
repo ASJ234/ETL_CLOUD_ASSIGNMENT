@@ -26,7 +26,17 @@ This project builds a reproducible local data pipeline for PatentsView granted p
 
 ## Expected Raw Data
 
-Place PatentsView files in `data/raw/` (CSV, TSV, or Parquet). The pipeline detects files that contain these columns:
+For reproducible results with the PatentsView bundle used in this project, place these TSV files in `data/raw/`:
+
+- `g_patent.tsv`
+- `g_patent_abstract.tsv`
+- `g_inventor_disambiguated.tsv`
+- `g_assignee_disambiguated.tsv`
+- `g_location_disambiguated.tsv` (optional, used to map inventor country)
+
+You can download these files from [PatentsView Bulk Data](https://patentsview.org/download/data-download-tables).
+
+The extractor is also backward compatible with generic CSV/TSV/Parquet inputs if they contain:
 
 - patents source: `patent_id`, `patent_title`, `patent_abstract`, `patent_date`
 - inventors source: `inventor_id`, `inventor_name`, `inventor_country`
@@ -79,5 +89,6 @@ The terminal also prints a console summary report.
 ## Reproducibility Notes
 
 - Default date slice is configured in `src/config.py` (`MIN_YEAR` and `MAX_YEAR`) for predictable local runtime.
+- To reproduce the same outputs, use the same PatentsView TSV snapshots in `data/raw/` and keep the same year bounds.
 - All paths are relative to the repository root.
 - Running the pipeline with the same input files produces the same outputs.
