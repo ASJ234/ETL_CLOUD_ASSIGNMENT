@@ -34,7 +34,7 @@ For reproducible results with the PatentsView bundle used in this project, place
 - `g_assignee_disambiguated.tsv`
 - `g_location_disambiguated.tsv` (optional, used to map inventor country)
 
-You can download these files from [PatentsView Bulk Data](https://patentsview.org/download/data-download-tables).
+You can download these files from [PatentsView Bulk Data](https://data.uspto.gov/bulkdata/datasets/pvgpatdis?fileDataFromDate=1976-01-01&fileDataToDate=2025-09-30).
 
 The extractor is also backward compatible with generic CSV/TSV/Parquet inputs if they contain:
 
