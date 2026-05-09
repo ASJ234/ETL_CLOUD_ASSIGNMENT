@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import sqlite3
 import sys
 from pathlib import Path
@@ -101,42 +102,230 @@ def _load_csv(path: Path) -> pd.DataFrame:
 
 
 def main() -> None:
-    st.set_page_config(page_title="Patent intelligence", layout="wide")
-    st.title("Global patent intelligence")
+    st.set_page_config(page_title="Patent Intelligence Dashboard", layout="wide")
+    st.title("Global Patent Intelligence Dashboard")
 
     if not DB_PATH.exists():
         st.error(f"Database not found at `{DB_PATH}`. Run `python -m src.main` first.")
         return
 
-    st.sidebar.caption(f"Configured TOP_N (reports): {TOP_N}")
+    # Sidebar filters
+    st.sidebar.header("Filters")
 
-    tab_overview, tab_trends, tab_exports = st.tabs(
-        ("Overview", "Trends", "Raw exports")
+    # Year range filter
+    conn = sqlite3.connect(DB_PATH)
+    year_range = pd.read_sql_query("SELECT MIN(year) as min_year, MAX(year) as max_year FROM patents", conn)
+    conn.close()
+
+    min_year = int(year_range['min_year'].iloc[0]) if not year_range.empty else 2020
+    max_year = int(year_range['max_year'].iloc[0]) if not year_range.empty else 2025
+
+    year_range_slider = st.sidebar.slider(
+        "Year Range",
+        min_value=min_year,
+        max_value=max_year,
+        value=(min_year, max_year)
+    )
+
+    # Country filter
+    conn = sqlite3.connect(DB_PATH)
+    countries = ["All"] + sorted([row[0] for row in conn.execute("SELECT DISTINCT country FROM inventors WHERE country != 'Unknown' ORDER BY country")])
+    conn.close()
+    selected_countries = st.sidebar.multiselect("Inventor Countries", options=countries, default=["All"])
+
+    # Search box
+    search_term = st.sidebar.text_input("Search Patents (title/abstract)", placeholder="Enter search term...")
+
+    @st.cache_data
+    def load_filtered_top_inventors(min_year, max_year, countries):
+        with sqlite3.connect(DB_PATH) as conn:
+            query = f"""
+            SELECT i.inventor_id, i.name, sub.patent_count
+            FROM (
+                SELECT inventor_id, COUNT(DISTINCT patent_id) AS patent_count
+                FROM patent_relationships
+                WHERE inventor_id IS NOT NULL
+                AND patent_id IN (
+                    SELECT patent_id FROM patents WHERE year BETWEEN {min_year} AND {max_year}
+                )
+                GROUP BY inventor_id
+                ORDER BY patent_count DESC
+                LIMIT {TOP_N}
+            ) sub
+            JOIN inventors i ON i.inventor_id = sub.inventor_id
+            """
+            if "All" not in countries and countries:
+                placeholders = ','.join(['?' for _ in countries])
+                query = f"""
+                SELECT i.inventor_id, i.name, sub.patent_count
+                FROM (
+                    SELECT inventor_id, COUNT(DISTINCT patent_id) AS patent_count
+                    FROM patent_relationships pr
+                    JOIN inventors i ON pr.inventor_id = i.inventor_id
+                    WHERE i.country IN ({placeholders})
+                    AND pr.patent_id IN (
+                        SELECT patent_id FROM patents WHERE year BETWEEN {min_year} AND {max_year}
+                    )
+                    GROUP BY inventor_id
+                    ORDER BY patent_count DESC
+                    LIMIT {TOP_N}
+                ) sub
+                JOIN inventors i ON i.inventor_id = sub.inventor_id
+                """
+                df = pd.read_sql_query(query, conn, params=countries)
+            else:
+                df = pd.read_sql_query(query, conn)
+            return df
+
+    @st.cache_data
+    def load_filtered_top_companies(min_year, max_year):
+        with sqlite3.connect(DB_PATH) as conn:
+            query = f"""
+            SELECT c.company_id, c.name, sub.patent_count
+            FROM (
+                SELECT company_id, COUNT(DISTINCT patent_id) AS patent_count
+                FROM patent_relationships
+                WHERE company_id IS NOT NULL
+                AND patent_id IN (
+                    SELECT patent_id FROM patents WHERE year BETWEEN {min_year} AND {max_year}
+                )
+                GROUP BY company_id
+                ORDER BY patent_count DESC
+                LIMIT {TOP_N}
+            ) sub
+            JOIN companies c ON c.company_id = sub.company_id
+            ORDER BY sub.patent_count DESC, c.name ASC
+            """
+            return pd.read_sql_query(query, conn)
+
+    @st.cache_data
+    def load_filtered_top_countries(min_year, max_year, countries):
+        with sqlite3.connect(DB_PATH) as conn:
+            if "All" not in countries and countries:
+                placeholders = ','.join(['?' for _ in countries])
+                query = f"""
+                SELECT i.country, COUNT(DISTINCT pr.patent_id) AS patent_count
+                FROM inventors i
+                JOIN patent_relationships pr ON pr.inventor_id = i.inventor_id
+                WHERE i.country IN ({placeholders})
+                AND pr.patent_id IN (
+                    SELECT patent_id FROM patents WHERE year BETWEEN {min_year} AND {max_year}
+                )
+                GROUP BY i.country
+                ORDER BY patent_count DESC, i.country ASC
+                LIMIT {TOP_N}
+                """
+                return pd.read_sql_query(query, conn, params=countries)
+            else:
+                query = f"""
+                SELECT i.country, COUNT(DISTINCT pr.patent_id) AS patent_count
+                FROM inventors i
+                JOIN patent_relationships pr ON pr.inventor_id = i.inventor_id
+                WHERE pr.patent_id IN (
+                    SELECT patent_id FROM patents WHERE year BETWEEN {min_year} AND {max_year}
+                )
+                GROUP BY i.country
+                ORDER BY patent_count DESC, i.country ASC
+                LIMIT {TOP_N}
+                """
+                return pd.read_sql_query(query, conn)
+
+    @st.cache_data
+    def load_filtered_yearly_trends(min_year, max_year):
+        with sqlite3.connect(DB_PATH) as conn:
+            query = f"""
+            SELECT p.year, COUNT(*) AS patents_created
+            FROM patents p
+            WHERE p.year BETWEEN {min_year} AND {max_year}
+            GROUP BY p.year
+            ORDER BY p.year ASC
+            """
+            return pd.read_sql_query(query, conn)
+
+    @st.cache_data
+    def load_search_results(search_term, min_year, max_year):
+        if not search_term.strip():
+            return pd.DataFrame()
+        with sqlite3.connect(DB_PATH) as conn:
+            query = f"""
+            SELECT p.patent_id, p.title, p.year,
+                   GROUP_CONCAT(DISTINCT i.name, '; ') as inventor_names,
+                   GROUP_CONCAT(DISTINCT i.country, '; ') as countries,
+                   GROUP_CONCAT(DISTINCT c.name, '; ') as company_names
+            FROM patents p
+            JOIN patent_relationships pr ON p.patent_id = pr.patent_id
+            JOIN inventors i ON pr.inventor_id = i.inventor_id
+            JOIN companies c ON pr.company_id = c.company_id
+            WHERE p.year BETWEEN {min_year} AND {max_year}
+            AND (p.title LIKE '%{search_term}%' OR p.abstract LIKE '%{search_term}%')
+            GROUP BY p.patent_id, p.title, p.year
+            ORDER BY p.year DESC
+            LIMIT 50
+            """
+            try:
+                return pd.read_sql_query(query, conn)
+            except:
+                return pd.DataFrame()
+
+    tab_overview, tab_search, tab_trends, tab_exports = st.tabs(
+        ("Overview", "Search", "Trends", "Raw exports")
     )
 
     with tab_overview:
         st.metric("Patents in database", f"{_total_patents():,}")
+        st.caption(f"Showing data from years {year_range_slider[0]} to {year_range_slider[1]}")
+
         c1, c2, c3 = st.columns(3)
         with c1:
-            st.subheader("Top inventors")
-            st.dataframe(_load_top_inventors(), use_container_width=True)
+            st.subheader("Top Inventors")
+            inventors_df = load_filtered_top_inventors(year_range_slider[0], year_range_slider[1], selected_countries)
+            st.dataframe(inventors_df, use_container_width=True, hide_index=True)
         with c2:
-            st.subheader("Top companies")
-            st.dataframe(_load_top_companies(), use_container_width=True)
+            st.subheader("Top Companies")
+            companies_df = load_filtered_top_companies(year_range_slider[0], year_range_slider[1])
+            st.dataframe(companies_df, use_container_width=True, hide_index=True)
         with c3:
-            st.subheader("Top countries")
-            st.dataframe(_load_top_countries(), use_container_width=True)
+            st.subheader("Top Countries")
+            countries_df = load_filtered_top_countries(year_range_slider[0], year_range_slider[1], selected_countries)
+            st.dataframe(countries_df, use_container_width=True, hide_index=True)
+
+    with tab_search:
+        st.subheader("Patent Search")
+        if search_term:
+            search_results = load_search_results(search_term, year_range_slider[0], year_range_slider[1])
+            if not search_results.empty:
+                st.write(f"Found {len(search_results)} patents matching '{search_term}'")
+                st.dataframe(search_results, use_container_width=True, hide_index=True)
+
+                # Download search results
+                csv = search_results.to_csv(index=False)
+                b64 = base64.b64encode(csv.encode()).decode()
+                href = f'<a href="data:file/csv;base64,{b64}" download="search_results.csv">Download Search Results</a>'
+                st.markdown(href, unsafe_allow_html=True)
+            else:
+                st.info(f"No patents found matching '{search_term}'")
+        else:
+            st.info("Enter a search term in the sidebar to find patents")
 
     with tab_trends:
-        st.subheader("Patents by year")
-        q4 = _load_yearly_trends()
-        st.dataframe(q4, use_container_width=True)
-        if not q4.empty:
-            chart_df = q4.set_index("year")["patents_created"]
+        st.subheader("Patents by Year")
+        trends_df = load_filtered_yearly_trends(year_range_slider[0], year_range_slider[1])
+        st.dataframe(trends_df, use_container_width=True, hide_index=True)
+        if not trends_df.empty:
+            chart_df = trends_df.set_index("year")["patents_created"]
             st.line_chart(chart_df)
 
+            # Calculate and show growth rate
+            if len(trends_df) > 1:
+                first_year = trends_df.iloc[0]['patents_created']
+                last_year = trends_df.iloc[-1]['patents_created']
+                if first_year > 0:
+                    growth_rate = ((last_year - first_year) / first_year) * 100
+                    st.metric("Growth Rate", f"{growth_rate:+.1f}%",
+                             f"From {first_year:,} to {last_year:,} patents")
+
     with tab_exports:
-        st.subheader("Report files and visualizations")
+        st.subheader("Report Files and Visualizations")
         st.write(f"Reports directory: `{REPORTS_DIR}`")
         st.write(f"Figures directory: `{FIGURES_DIR}`")
 
