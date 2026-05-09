@@ -15,6 +15,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from src.config import DB_PATH, FIGURES_DIR, REPORTS_DIR, TOP_N
+from src.extract import get_candidate_files
 from src.main import run_pipeline
 
 
@@ -107,11 +108,26 @@ def main() -> None:
     st.title("Global Patent Intelligence Dashboard")
 
     if not DB_PATH.exists():
+        if not get_candidate_files():
+            st.warning("⚠️ Database and Raw Data Missing")
+            st.info(
+                f"The database `{DB_PATH.name}` needs to be generated, but no raw data files were found in `{REPORTS_DIR.parent}/data/raw/`.\n\n"
+                "**How to fix:**\n"
+                "1. **Local:** Place PatentsView TSV files in `data/raw/` and run `python -m src.main`.\n"
+                "2. **Cloud:** Upload the `patents.db` file directly to the repository (if small enough) or ensure raw data is available in the environment."
+            )
+            st.stop()
+
         with st.status("🚀 Database not found. Running ETL pipeline to generate data...", expanded=True) as status:
-            st.write("Extracting and transforming patent data...")
-            run_pipeline()
-            status.update(label="✅ Database ready!", state="complete", expanded=False)
-        st.rerun()
+            try:
+                st.write("Extracting and transforming patent data...")
+                run_pipeline()
+                status.update(label="✅ Database ready!", state="complete", expanded=False)
+                st.rerun()
+            except Exception as e:
+                status.update(label="❌ Pipeline failed", state="error", expanded=True)
+                st.error(f"An error occurred during the ETL process: {e}")
+                st.stop()
 
     # Sidebar filters
     st.sidebar.header("Filters")

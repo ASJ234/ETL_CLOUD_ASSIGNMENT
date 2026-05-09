@@ -78,7 +78,7 @@ def _ensure_patentsview_columns(df: pd.DataFrame, required: List[str]) -> pd.Dat
     return out
 
 
-def _candidate_files() -> List[Path]:
+def get_candidate_files() -> List[Path]:
     patterns = ("*.csv", "*.tsv", "*.parquet")
     files: List[Path] = []
     for pattern in patterns:
@@ -359,10 +359,12 @@ def _load_patentsview_sources(files: List[Path]) -> Dict[str, pd.DataFrame] | No
 
 def extract_raw_data() -> Dict[str, pd.DataFrame]:
     """Return source DataFrames for patents/inventors/companies/relationships."""
-    files = _candidate_files()
+    files = get_candidate_files()
     if not files:
         raise FileNotFoundError(
-            f"No raw data files found in {RAW_DIR}. Place PatentsView files there."
+            f"No raw data files found in {RAW_DIR}. "
+            "Since these files are usually too large for GitHub, you must manually "
+            "place the PatentsView TSV files in the data/raw/ directory."
         )
 
     patentsview_data = _load_patentsview_sources(files)
