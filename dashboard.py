@@ -15,6 +15,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from src.config import DB_PATH, FIGURES_DIR, REPORTS_DIR, TOP_N
+from src.main import run_pipeline
 
 
 @st.cache_data
@@ -106,8 +107,11 @@ def main() -> None:
     st.title("Global Patent Intelligence Dashboard")
 
     if not DB_PATH.exists():
-        st.error(f"Database not found at `{DB_PATH}`. Run `python -m src.main` first.")
-        return
+        with st.status("🚀 Database not found. Running ETL pipeline to generate data...", expanded=True) as status:
+            st.write("Extracting and transforming patent data...")
+            run_pipeline()
+            status.update(label="✅ Database ready!", state="complete", expanded=False)
+        st.rerun()
 
     # Sidebar filters
     st.sidebar.header("Filters")
