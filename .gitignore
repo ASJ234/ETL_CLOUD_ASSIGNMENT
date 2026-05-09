@@ -5,6 +5,7 @@ venv/
 patents.db
 data/raw/*
 !data/raw/.gitkeep
+!data/raw/sample_*.csv
 data/processed/*
 !data/processed/.gitkeep
 reports/*
